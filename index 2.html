@@ -1,0 +1,81 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Bill Tracker</title>
+<style>
+:root{color-scheme:light dark;--bg:#eef3f8;--card:#fff;--ink:#14233b}
+@media(prefers-color-scheme:dark){:root{--bg:#0f1826;--card:#1a2638;--ink:#eef3fa}}
+body{margin:0;background:var(--bg);color:var(--ink);font:17px/1.5 system-ui,sans-serif}
+main{max-width:680px;margin:auto;padding:20px 16px;overflow-wrap:anywhere}
+input,select,button{font:inherit;padding:10px;margin:4px 0}
+input,select{width:100%;box-sizing:border-box}
+article{background:var(--card);border-radius:10px;padding:14px;margin-top:12px}
+h2{font-size:1.05rem;margin:4px 0}
+a{color:inherit}summary{cursor:pointer;text-decoration:underline}
+</style>
+<main>
+<h1>Bill Tracker</h1>
+<p id="up">Loading bills…</p>
+<p><strong id="new"></strong></p>
+<input id="q" type="search" placeholder="Search bills" aria-label="Search bills">
+<select id="topic" aria-label="Topic"><option value="">All topics</option></select>
+<select id="view" aria-label="View"><option>All bills</option><option>Changed since my last visit</option><option>Following</option></select>
+<div id="list"></div>
+<p><small>Shows up to 150 recently updated bills from Congress.gov. For all others, <a href="https://www.congress.gov">search Congress.gov</a>. Independent site, not run by the government.</small></p>
+</main>
+<script>
+const $ = id => document.getElementById(id);
+const esc = s => String(s ?? "").replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`);
+const url = u => /^https:\/\//.test(u) ? esc(u) : "#";
+const load = k => { try { return JSON.parse(localStorage.getItem(k)); } catch { return null; } };
+const save = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch {} };
+
+function stage(b) {
+  if (b.law) return ["Enacted law", "Now being carried out."];
+  const t = (b.latest?.text ?? "").toLowerCase();
+  if (t.includes("veto")) return ["Vetoed", "Congress can try to override with two thirds of each chamber."];
+  if (t.includes("presented to the president")) return ["With the President", "The President signs or vetoes it."];
+  return ["In Congress", "See the latest action. It needs both chambers to pass the same text."];
+}
+
+fetch("data.json", { cache: "no-store" }).then(r => r.json()).then(data => {
+  const seen = load("seen"), follow = new Set(load("follow") ?? []);
+  const sig = b => b.latest?.actionDate + b.latest?.text;
+  const changed = new Set(seen ? data.bills.filter(b => seen[b.id] !== sig(b)).map(b => b.id) : []);
+  save("seen", Object.fromEntries(data.bills.map(b => [b.id, sig(b)])));
+  $("up").textContent = "Last updated " + new Date(data.updated).toLocaleString();
+  $("new").textContent = seen ? `${changed.size} new or changed since your last visit` : "";
+  [...new Set(data.bills.map(b => b.topic))].sort().forEach(t => $("topic").add(new Option(t, t)));
+
+  function draw() {
+    const q = $("q").value.toLowerCase(), v = $("view").selectedIndex, t = $("topic").value;
+    const shown = data.bills.filter(b =>
+      (b.id + b.title + b.summary).toLowerCase().includes(q) && (!t || b.topic === t) &&
+      (v === 0 || (v === 1 ? changed : follow).has(b.id)));
+    $("list").innerHTML = shown.map(b => {
+      const [s, next] = stage(b);
+      return `<article><small>${esc(b.id)}, ${s}</small><h2>${esc(b.title)}</h2>
+<p>Latest (${esc(b.latest?.actionDate)}): ${esc(b.latest?.text)}</p>
+<details><summary>More info</summary>
+<p><b>What happens next:</b> ${next}</p>
+<p><b>Introduced:</b> ${esc(b.introduced)} by ${esc(b.sponsor)}, with ${b.cosponsors} cosponsors</p>
+<p><b>Official summary:</b> ${esc(b.summary || "Not written yet.")}</p>
+<p><b>History</b></p><ul>${b.actions.map(a => `<li>${esc(a.date)}: ${esc(a.text)} ${a.votes.map(x => `<a href="${url(x.url)}">${esc(x.chamber)} vote record</a>`).join(" ")}</li>`).join("")}</ul>
+<p>${b.text ? `<a href="${url(b.text)}">Full text</a><br>` : ""}<a href="${url(b.page)}">Amendments, committees and more</a><br><a href="https://www.house.gov/representatives/find-your-representative">Find your representative</a></p>
+</details>
+<button data-id="${esc(b.id)}">${follow.has(b.id) ? "Following ✓" : "Follow"}</button></article>`;
+    }).join("") || "<p>No bills match. Try another search or view.</p>";
+  }
+  $("list").onclick = e => {
+    const id = e.target.dataset.id;
+    if (!id) return;
+    follow.has(id) ? follow.delete(id) : follow.add(id);
+    save("follow", [...follow]);
+    draw();
+  };
+  $("q").oninput = $("topic").onchange = $("view").onchange = draw;
+  draw();
+}).catch(() => { $("up").textContent = "Couldn’t load bills. Check that the update has run in GitHub, then reload."; });
+</script>
+</html>
